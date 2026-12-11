@@ -20,8 +20,11 @@ export class TextPanel {
   }
 
   saveCorrection() {
-    if (this.desk.edits.save(this.desk.selected, this.desk.loaded, getValue('correction-text'))) {
-      setText('correction-info', '已保存到本机草稿');
+    const cue = this.desk.lookupSelected();
+    if (this.desk.edits.save(this.desk.selected, this.desk.loaded, getValue('correction-text'), cue)) {
+      const spans = this.desk.spans(this.desk.cue(this.desk.selected) ?? cue);
+      const unplaced = spans.filter((span) => span.start === null).length;
+      setText('correction-info', unplaced ? `已保存到本机草稿 · ${unplaced} 个词待取点` : '已保存到本机草稿');
     } else setText('correction-info', '需要有效的句段和正文');
   }
 
@@ -46,6 +49,26 @@ export class TextPanel {
     selectOptions('track', recording.tracks, recording.tracks[0].id);
   }
 
+  registerWord(cue, span) {
+    const time = this.session.element.currentTime;
+    if (time < cue.start || time >= cue.end) {
+      setText('correction-info', `当前位置 ${positionLabel(time, 3)} 不在该句内，先移到词的开头再登记`);
+      return;
+    }
+    const spans = this.desk.spans(cue);
+    const before = spans.filter((item) => item.index < span.index && item.start !== null).at(-1);
+    const after = spans.find((item) => item.index > span.index && item.start !== null);
+    const outOfOrder = (before && time <= before.start) || (after && time >= after.start);
+    if (outOfOrder) {
+      setText('correction-info', `「${span.text}」须在相邻词之间取点，当前位置不合词序`);
+      return;
+    }
+    const row = this.desk.words.record(cue, this.desk.loaded, span, time);
+    if (!row) return;
+    this.log.word(cue, { ...span, start: time, manual: true }, this.desk.loaded);
+    setText('correction-info', `已登记「${span.text}」于 ${positionLabel(time, 3)}`);
+  }
+
   renderCaption() {
     const time = this.session.element.currentTime;
     const cue = this.desk.at(time);
@@ -57,15 +80,26 @@ export class TextPanel {
       return;
     }
     const words = wordPosition(cue, time);
-    const active = words.find((word) => word.active)?.index;
-    const identity = [cue.id, cue.text, cue.start, this.desk.loaded].join('|');
+    const active = words.find((word) => word.active)?.index ?? -1;
+    const state = words.map((word) => word.start === null ? 'u' : (word.manual ? 'm' : 't')).join('');
+    const identity = [cue.id, cue.text, cue.start, this.desk.loaded, state].join('|');
     if (identity === this.displayKey && active === this.wordKey) return;
     this.displayKey = identity;
     this.wordKey = active;
     setText('active-speaker', cue.speaker);
-    const children = words.map(({ text, index, active }) => button(text,
-      () => this.log.word(cue, text, index),
-      { className: active ? 'active word' : 'word', title: '登记词位', data: { index } }
+    const children = words.map(({ text, index, active, start, manual }) => button(text,
+      () => this.registerWord(cue, words[index]),
+      {
+        className: [
+          'word',
+          active ? 'active' : '',
+          start === null ? 'unplaced' : 'placed',
+          manual ? 'manual' : ''
+        ].filter(Boolean).join(' '),
+        title: start === null ? '尚无可靠落点 · 移到词首后登记'
+          : `${manual ? '已登记' : '轨内落点'} ${positionLabel(start, 3)} · 点击重新登记`,
+        data: { index }
+      }
     ));
     byId('active-caption').replaceChildren(...children);
   }
@@ -94,6 +128,8 @@ export class TextPanel {
   }
 
   cueRow(cue, selected) {
+    const spans = this.desk.spans(cue);
+    const unplaced = spans.filter((span) => span.start === null).length;
     const pick = button(`${cue.speaker} · ${cue.text}`, () => this.desk.select(cue.id), {
       className: 'cue-text',
       'aria-pressed': String(cue.id === selected),
@@ -103,7 +139,12 @@ export class TextPanel {
       this.desk.select(cue.id);
       this.session.seek(cue.start, 'cue');
     }, { title: '跳到字幕入点', className: 'cue-time', data: { jump: cue.id } });
-    return node('div', { className: 'cue-row' }, jump, pick);
+    const status = node('span', {
+      text: unplaced ? `${unplaced} 词待取点` : '词位齐备',
+      className: unplaced ? 'cue-words pending' : 'cue-words',
+      title: unplaced ? '有词还没有可靠录音落点' : '每个词都有轨内或已登记落点'
+    });
+    return node('div', { className: 'cue-row', data: { unplaced } }, jump, pick, status);
   }
 
   renderAlignment() {

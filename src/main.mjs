@@ -1,7 +1,7 @@
 import { MediaSession } from './media/session.mjs';
 import { WaveReader } from './media/waveform.mjs';
 import { Calibration } from './transcript/alignment.mjs';
-import { EditLedger } from './transcript/edits.mjs';
+import { EditLedger, WordAnchorLedger } from './transcript/edits.mjs';
 import { TranscriptDesk } from './transcript/desk.mjs';
 import { TransferFeed } from './bench/budget.mjs';
 import { FrameMeter } from './bench/frame-meter.mjs';
@@ -28,14 +28,15 @@ export class ArchiveDesk {
     this.session = new MediaSession(byId('audio'), sessionId);
     this.wave = new WaveReader();
     this.edits = new EditLedger(localStorage);
+    this.words = new WordAnchorLedger(localStorage);
     this.calibration = new Calibration();
-    this.transcript = new TranscriptDesk(this.calibration, this.edits);
+    this.transcript = new TranscriptDesk(this.calibration, this.edits, this.words);
     this.log = new ListenLog(this.session);
     this.trace = new MediaTrace(this.session);
     this.transfers = new TransferFeed(sessionId);
     this.frame = new FrameMeter(this.session);
     this.handoff = new HandoffStation(() => this.handoffContext());
-    this.handoffPanel = new HandoffPanel(this.session, this.handoff, this.log);
+    this.handoffPanel = new HandoffPanel(this.session, this.handoff, this.log, this.transcript);
     this.timeline = new TimelineView(this.session, this.transcript, this.wave, () => this.handoffPanel.selection());
     this.text = new TextPanel(this.transcript, this.session, this.log);
     this.bench = new BenchPanel(this.trace, this.transfers, this.frame, this.session);
@@ -74,7 +75,7 @@ export class ArchiveDesk {
         this.attachedTrack = key;
         this.session.attachTrack(track);
       }
-      this.queue.add('desk', 'caption', 'timeline', 'handoff');
+      this.queue.add('desk', 'caption', 'timeline', 'handoff', 'log');
     });
     follow(this.log, ['change'], add('log', 'handoff'));
     follow(this.handoff, ['change'], add('handoff'));
@@ -104,6 +105,8 @@ export class ArchiveDesk {
   handoffContext() {
     const range = this.handoffPanel.selection();
     const logs = this.log.current();
+    const cues = this.transcript.all();
+    const wordPoints = cues.flatMap((cue) => this.deskWords(cue));
     return {
       session: this.session,
       snapshot: this.session.snapshot(),
@@ -111,13 +114,21 @@ export class ArchiveDesk {
       transcript: this.transcript,
       range,
       selectedTrack: this.transcript.loaded,
-      cues: this.transcript.all(),
+      cues,
+      wordPoints,
       edits: this.edits.forCurrent(),
       checkpoints: range ? logs.filter((row) => row.start >= range.start && row.start < range.end) : [],
       alignment: this.transcript.alignment(),
       budget: this.bench.data().budget,
       logs
     };
+  }
+
+  deskWords(cue) {
+    const spans = this.transcript.spans(cue);
+    return spans
+      .filter((span) => Number.isFinite(span.start))
+      .map((span) => ({ cueId: cue.id, word: span.text, time: span.start, manual: Boolean(span.manual) }));
   }
 }
 

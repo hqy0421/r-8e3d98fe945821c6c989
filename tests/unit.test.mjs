@@ -3,7 +3,10 @@ import { test } from 'node:test';
 import { TimelineWindow, mediaTime, positionLabel, selectedRange } from '../src/media/time.mjs';
 import { pcmReadPlan, waveformBins } from '../src/media/waveform.mjs';
 import { parseVTT, serializeVTT } from '../src/transcript/vtt.mjs';
-import { EditLedger } from '../src/transcript/edits.mjs';
+import { EditLedger, WordAnchorLedger } from '../src/transcript/edits.mjs';
+import { shiftedCue } from '../src/transcript/alignment.mjs';
+import { wordPosition, wordSpans, wordsReliable } from '../src/transcript/words.mjs';
+import { ListenLog } from '../src/bench/listen-log.mjs';
 import { wavHeader } from '../src/server/pcm.mjs';
 import { readWaveHeader } from '../src/handoff/receive.mjs';
 import { summarizeTrace } from '../src/bench/trace.mjs';
@@ -76,4 +79,128 @@ test('single, open ended and suffix HTTP ranges', () => {
   assert.deepEqual(parseByteRange('bytes=88-', 100), { start: 88, end: 99, partial: true });
   assert.deepEqual(parseByteRange('bytes=-25', 100), { start: 75, end: 99, partial: true });
   assert.equal(parseByteRange('bytes=101-130', 100), null);
+});
+
+const gate = {
+  id: 'gate', start: 1.2, end: 5.6, speaker: '周',
+  text: '清早 我们 沿着 北门 进馆', sourceText: '清早 我们 沿着 北门 进馆',
+  words: [1.2, 1.45, 2.7, 3, 4.85]
+};
+
+test('each word lights at its own recorded onset', () => {
+  assert.equal(wordPosition(gate, 1.55).find((word) => word.active).text, '我们');
+  assert.equal(wordPosition(gate, 1.44).find((word) => word.active).text, '清早');
+  assert.equal(wordPosition(gate, 2.75).find((word) => word.active).text, '沿着');
+  assert.equal(wordPosition(gate, 4.9).find((word) => word.active).text, '进馆');
+  const spans = wordSpans(gate);
+  assert.deepEqual(spans.map((span) => span.start), [1.2, 1.45, 2.7, 3, 4.85]);
+});
+
+test('tracks without a usable word clock leave every word unplaced', () => {
+  const translated = { id: 'en', start: 1.2, end: 5.6, text: 'We entered the archive', words: [] };
+  assert.equal(wordsReliable(translated), false);
+  assert.deepEqual(wordSpans(translated).map((span) => span.start), [null, null, null, null]);
+  const mismatched = { ...gate, words: [1.2, 1.45] };
+  assert.equal(wordsReliable(mismatched), false);
+});
+
+test('rewritten words lose their anchor while unchanged words keep theirs', () => {
+  const edited = shiftedCue(gate, 0, '清早 我们 沿 北门 进馆', { bySource: {}, byIndex: {} });
+  const spans = wordSpans(edited);
+  assert.deepEqual(spans.map((span) => span.text), ['清早', '我们', '沿', '北门', '进馆']);
+  assert.equal(spans.find((span) => span.text === '沿').start, null);
+  assert.equal(spans.find((span) => span.text === '进馆').start, 4.85);
+});
+
+test('a registered word point outlives a caption offset', () => {
+  const marks = { bySource: { 1: { time: 1.5, word: '我们' } }, byIndex: {} };
+  const shifted = shiftedCue(gate, 0.3, undefined, marks);
+  const span = wordSpans(shifted).find((item) => item.text === '我们');
+  assert.equal(span.start, 1.5);
+  assert.equal(span.manual.word, '我们');
+});
+
+test('word checkpoints replay the word, not the sentence start', () => {
+  class FakeSession extends EventTarget {
+    constructor() {
+      super();
+      this.recording = { id: 'north-master' };
+      this.mediaRevision = 1;
+      this.seeks = [];
+    }
+    seek(time, origin) {
+      this.seeks.push([time, origin]);
+    }
+  }
+  const session = new FakeSession();
+  const log = new ListenLog(session);
+  const cue = shiftedCue(gate, 0, undefined, { bySource: {}, byIndex: {} });
+  const span = wordSpans(cue).find((item) => item.text === '我们');
+  const row = log.word(cue, span, 'zh');
+  assert.equal(row.start, 1.45);
+  const desk = { loaded: 'zh', cue: () => cue };
+  assert.deepEqual(log.assess(row, desk), { state: 'ok', note: '', time: 1.45 });
+  log.recall(row.key, desk);
+  assert.deepEqual(session.seeks.at(-1), [1.45, 'checkpoint']);
+});
+
+test('a rewritten word tells the log its point needs retaking', () => {
+  class FakeSession extends EventTarget {
+    constructor() {
+      super();
+      this.recording = { id: 'north-master' };
+      this.mediaRevision = 1;
+    }
+    seek() {}
+  }
+  const session = new FakeSession();
+  const log = new ListenLog(session);
+  const cue = shiftedCue(gate, 0, undefined, { bySource: {}, byIndex: {} });
+  const span = wordSpans(cue).find((item) => item.text === '我们');
+  const row = log.word(cue, span, 'zh');
+  const edited = shiftedCue(gate, 0, '清早 诸位 沿着 北门 进馆', { bySource: {}, byIndex: {} });
+  const verdict = log.assess(row, { loaded: 'zh', cue: () => edited });
+  assert.equal(verdict.state, 'lost');
+  assert.match(verdict.note, /重新取点/);
+});
+
+test('a checkpoint follows the word through a caption offset', () => {
+  class FakeSession extends EventTarget {
+    constructor() {
+      super();
+      this.recording = { id: 'north-master' };
+      this.mediaRevision = 1;
+    }
+    seek() {}
+  }
+  const session = new FakeSession();
+  const log = new ListenLog(session);
+  const cue = shiftedCue(gate, 0, undefined, { bySource: {}, byIndex: {} });
+  const span = wordSpans(cue).find((item) => item.text === '我们');
+  const row = log.word(cue, span, 'zh');
+  const shifted = shiftedCue(gate, 0.3, undefined, { bySource: {}, byIndex: {} });
+  const verdict = log.assess(row, { loaded: 'zh', cue: () => shifted });
+  assert.equal(verdict.state, 'shifted');
+  assert.equal(verdict.time, 1.75);
+  assert.match(verdict.note, /平移/);
+});
+
+test('registered word anchors survive a fresh ledger and track edits', () => {
+  const items = new Map();
+  const storage = {
+    getItem: (key) => items.get(key),
+    setItem: (key, value) => items.set(key, value)
+  };
+  const recording = { id: 'north-master', volume: 'north' };
+  const ledger = new WordAnchorLedger(storage);
+  ledger.connect(recording);
+  const span = wordSpans({ ...gate, marks: undefined })[1];
+  assert.ok(ledger.record(gate, 'zh', span, 1.5));
+  const restored = new WordAnchorLedger(storage);
+  restored.connect(recording);
+  const marks = restored.marksFor('gate', 'zh');
+  assert.equal(marks.bySource[1].time, 1.5);
+  assert.equal(marks.bySource[1].word, '我们');
+  const edited = shiftedCue(gate, 0, '清早 我们 沿 北门 进馆', marks);
+  assert.deepEqual(wordSpans(edited).map((span) => span.start), [1.2, 1.5, null, 3, 4.85]);
 });

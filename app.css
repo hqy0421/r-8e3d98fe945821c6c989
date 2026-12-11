@@ -245,9 +245,33 @@ main {
   padding: 0.05rem 0.32rem;
 }
 
+.caption-text .word.unplaced {
+  color: #f0dcb4;
+  text-decoration: underline dotted #c9a35a;
+  text-underline-offset: 4px;
+}
+
+.caption-text .word.manual {
+  border-bottom: 2px solid #b9d6a4;
+}
+
 .caption-text .word.active, .caption-text .word:hover {
   background: #e9f0d8;
   color: #284338;
+}
+
+.cue-words {
+  color: var(--muted);
+  font-size: 0.78rem;
+  white-space: nowrap;
+}
+
+.cue-words.pending {
+  color: var(--rust);
+}
+
+.cue-row[data-unplaced]:not([data-unplaced="0"]) .cue-time {
+  color: var(--rust);
 }
 
 .time-view, .subsection {
@@ -293,7 +317,7 @@ canvas {
 
 .cue-row {
   display: grid;
-  grid-template-columns: auto 1fr;
+  grid-template-columns: auto 1fr auto;
   gap: 0.45rem;
   align-items: start;
   padding: 0.36rem 0.13rem;
@@ -368,6 +392,27 @@ ul {
 .log-description span, .metric dt {
   color: var(--muted);
   font-size: 0.83rem;
+}
+
+.log-note {
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+
+.log-note.lost {
+  color: var(--red);
+  font-weight: 650;
+}
+
+.log-note.shifted, .log-note.other-track {
+  color: var(--rust);
+}
+
+.listen-log li.log-flagged .log-description strong::after {
+  content: " · 待重取";
+  color: var(--rust);
+  font-weight: 400;
+  font-size: 0.78rem;
 }
 
 .metrics, #receipt-fields {

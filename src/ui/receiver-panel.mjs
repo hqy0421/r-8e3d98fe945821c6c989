@@ -51,7 +51,8 @@ export class ReceiverPanel {
       ['录音长度', positionLabel(wave.duration, 3)],
       ['录音帧', String(wave.frames)],
       ['随附字幕', String(report.captionCount)],
-      ['定位点', String(record.intake.length)]
+      ['定位点', String(record.intake.length)],
+      ['词位', String((record.words ?? []).length)]
     ]));
     issues.append(...report.issues.map((text) => node('li', { text })));
     if (!report.canListen) return;
@@ -63,6 +64,12 @@ export class ReceiverPanel {
         player.currentTime = point.time;
         player.play().catch(() => {});
       }, { data: { received: point.cueId, time: point.time } }));
+    }
+    for (const word of record.words ?? []) {
+      seeks.append(button(`词 · ${word.word} · ${positionLabel(word.at, 3)}`, () => {
+        player.currentTime = word.at;
+        player.play().catch(() => {});
+      }, { data: { received: word.cueId, time: word.at }, title: `句段 ${word.cueId}` }));
     }
     byId('receive-audio').append(player, seeks);
   }

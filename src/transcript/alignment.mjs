@@ -1,24 +1,21 @@
 import { containsTime } from '../media/time.mjs';
 
-export function shiftedCue(cue, offset, replacement) {
+export { activeWord, wordPosition, wordSpans, wordsReliable } from './words.mjs';
+
+export function shiftedCue(cue, offset, replacement, marks) {
   return {
     ...cue,
     start: cue.start + offset,
     end: cue.end + offset,
-    words: cue.words.map((time) => time + offset),
-    text: replacement ?? cue.text
+    words: (cue.words ?? []).map((time) => time + offset),
+    sourceText: cue.text,
+    text: replacement ?? cue.text,
+    marks
   };
 }
 
 export function activeCaption(cues, time) {
   return cues.find((cue) => containsTime([cue.start, cue.end], time));
-}
-
-export function wordPosition(cue, time) {
-  const tokens = cue.text.split(/\s+/);
-  const step = (cue.end - cue.start) / tokens.length;
-  const active = Math.max(0, Math.min(tokens.length - 1, Math.floor((time - cue.start) / step)));
-  return tokens.map((text, index) => ({ text, index, active: index === active }));
 }
 
 export function summarizeAlignment(points, texts) {

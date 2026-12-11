@@ -3,10 +3,11 @@ import { assessIntake } from '../handoff/station.mjs';
 import { byId, button, checkLine, click, fields, getValue, input, node, setText, setValue } from './elements.mjs';
 
 export class HandoffPanel {
-  constructor(session, station, log) {
+  constructor(session, station, log, desk) {
     this.session = session;
     this.station = station;
     this.log = log;
+    this.desk = desk;
     this.container = byId('handoff-body');
     this.isOpen = false;
     this.preview = null;
@@ -99,6 +100,7 @@ export class HandoffPanel {
       ['录音帧', String(receipt.actualAudio.frames)],
       ['批准轨道', receipt.selectedTrack],
       ['字幕句数', String(receipt.captions.length)],
+      ['词位', String((receipt.words ?? []).length)],
       ['核字记录', String(receipt.edits.length)]
     ]));
     const list = byId('intake-rows');
@@ -114,6 +116,12 @@ export class HandoffPanel {
         player.play().catch(() => {});
       }, { data: { intake: point.cueId, time: point.time } }));
     }
+    for (const word of receipt.words ?? []) {
+      list.append(button(`词 · ${word.word} · ${positionLabel(word.at, 3)}`, () => {
+        player.currentTime = word.at;
+        player.play().catch(() => {});
+      }, { data: { word: word.cueId, time: word.at }, title: `句段 ${word.cueId}` }));
+    }
   }
 
   renderLog() {
@@ -122,20 +130,41 @@ export class HandoffPanel {
       const label = row.end === undefined
         ? positionLabel(row.start, 3)
         : describeRange(row);
+      const verdict = this.log.assess(row, this.desk);
+      const recalled = button('复听', () => {
+        const result = this.log.recall(row.key, this.desk);
+        if (result && result.note) setText('logs-summary', result.note);
+      }, { data: { recall: row.key } });
       const controls = node('div', { className: 'log-actions' },
-        button('复听', () => this.log.recall(row.key), { data: { recall: row.key } }),
+        recalled,
         button('移除', () => this.log.remove(row.key), { 'aria-label': `移除 ${row.key}` })
       );
-      return node('li', { data: { key: row.key, type: row.type, start: row.start, via: row.via ?? '' } },
+      const note = verdict.note
+        ? node('span', {
+          className: `log-note ${verdict.state}`,
+          text: verdict.note,
+          data: { state: verdict.state }
+        })
+        : null;
+      return node('li', {
+        className: verdict.state === 'ok' ? '' : `log-flagged ${verdict.state}`,
+        data: {
+          key: row.key, type: row.type, start: row.start, via: row.via ?? '',
+          state: verdict.state
+        }
+      },
         node('div', { className: 'log-description' },
           node('strong', { text: row.label }),
-          node('span', { text: label })
+          node('span', { text: label }),
+          note
         ),
         controls
       );
     });
     if (content.length === 0) content.push(node('li', { text: '本卷暂无核听记录' }));
     byId('listen-log').replaceChildren(...content);
-    setText('logs-summary', rows.length > 12 ? `共 ${rows.length} 条 · 展示最新 12 条` : `${rows.length} 条`);
+    const flagged = rows.filter((row) => this.log.assess(row, this.desk).state !== 'ok').length;
+    const summary = rows.length > 12 ? `共 ${rows.length} 条 · 展示最新 12 条` : `${rows.length} 条`;
+    setText('logs-summary', flagged ? `${summary} · ${flagged} 条词位待重取` : summary);
   }
 }

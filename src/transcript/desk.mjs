@@ -1,11 +1,13 @@
 import { activeCaption, shiftedCue, summarizeAlignment } from './alignment.mjs';
 import { parseVTT } from './vtt.mjs';
+import { wordSpans } from './words.mjs';
 
 export class TranscriptDesk extends EventTarget {
-  constructor(calibration, edits) {
+  constructor(calibration, edits, words) {
     super();
     this.calibration = calibration;
     this.edits = edits;
+    this.words = words;
     this.available = [];
     this.requested = '';
     this.loaded = '';
@@ -18,6 +20,7 @@ export class TranscriptDesk extends EventTarget {
     this.checkVTT = null;
     calibration.addEventListener('change', () => this.changed());
     edits.addEventListener('change', () => this.changed());
+    words?.addEventListener('change', () => this.changed());
   }
 
   connect(recording) {
@@ -29,6 +32,7 @@ export class TranscriptDesk extends EventTarget {
     this.checkVTT = null;
     this.loaded = '';
     this.edits.connect(recording);
+    this.words?.connect(recording);
     this.calibration.connect(recording);
     return this.load(this.available[0].id);
   }
@@ -76,11 +80,24 @@ export class TranscriptDesk extends EventTarget {
   }
 
   all() {
-    return this.cues.map((cue) => shiftedCue(cue, this.calibration.offset, this.edits.textFor(cue.id, this.loaded)));
+    return this.cues.map((cue) => shiftedCue(
+      cue,
+      this.calibration.offset,
+      this.edits.textFor(cue.id, this.loaded),
+      this.words ? this.words.marksFor(cue.id, this.loaded) : undefined
+    ));
   }
 
   at(time) {
     return activeCaption(this.all(), time);
+  }
+
+  cue(cueId) {
+    return this.all().find((cue) => cue.id === cueId);
+  }
+
+  spans(cue) {
+    return wordSpans(cue);
   }
 
   filterRows() {

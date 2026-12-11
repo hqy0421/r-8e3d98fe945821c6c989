@@ -36,6 +36,12 @@ export function decodeReceipt(text) {
   if (!Array.isArray(intake) || intake.some((point) => !isTime(point?.time) || typeof point.label !== 'string')) {
     throw new TypeError('收件单试听点格式无效');
   }
+  if (receipt.words !== undefined) {
+    if (!Array.isArray(receipt.words) || receipt.words.some((row) =>
+      typeof row?.cueId !== 'string' || typeof row?.word !== 'string' || !isTime(row?.at))) {
+      throw new TypeError('收件单词位格式无效');
+    }
+  }
   if (!Number.isSafeInteger(actualAudio.frames) || !Number.isSafeInteger(actualAudio.rate) ||
       actualAudio.frames <= 0 || actualAudio.rate <= 0) {
     throw new TypeError('收件单未登记录音采样规格');
@@ -44,12 +50,13 @@ export function decodeReceipt(text) {
 }
 
 export function auditReceived(receipt, wave, captionFile) {
-  const { actualAudio, intake, captions } = receipt;
+  const { actualAudio, intake, captions, words = [] } = receipt;
   const issues = [];
   if (actualAudio.frames !== wave.frames || actualAudio.rate !== wave.rate) {
     issues.push('录音的帧数或采样率与收件单不符');
   }
   if (intake.some(({ time }) => time >= wave.duration)) issues.push('收件单含超出试听录音的定位点');
+  if (words.some(({ at }) => at >= wave.duration)) issues.push('收件单含超出试听录音的词位');
   if (captionFile?.diagnostics.length) issues.push('字幕文件有格式问题');
   if (captionFile) {
     const files = new Map(captionFile.cues.map((cue) => [cue.id, cue]));
